@@ -201,6 +201,31 @@ ENDHEADER
     },
   );
 
+  test('says a file that is not text, such as a PDF, is not statmon', () {
+    // A PDF's second line is a comment of non-UTF-8 bytes, so the UTF-8
+    // decoder failed with "Missing extension byte (at offset 11)".
+    final pdf = Uint8List.fromList([
+      ...utf8.encode('%PDF-1.6\r%'),
+      0xE2, 0xE3, 0xCF, 0xD3, // not UTF-8
+      ...utf8.encode('\r\n1 0 obj\n'),
+    ]);
+    for (final load in [
+      () => DataManager().loadFromBytes(pdf),
+      () => DataManager().loadFromStream(Stream.value(pdf)),
+    ]) {
+      expect(
+        load(),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            startsWith('Not a statmon file'),
+          ),
+        ),
+      );
+    }
+  });
+
   test('loadFromBytes rejects a file without ENDHEADER', () {
     expect(
       DataManager().loadFromBytes(Uint8List.fromList(utf8.encode('nope'))),

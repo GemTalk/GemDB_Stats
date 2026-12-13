@@ -111,9 +111,7 @@ class DataManager {
       final parser = _StatmonParser(statistics);
       var partialLine = '';
       final sinceYield = Stopwatch()..start();
-      await for (final text in _decompressIfGzip(
-        counted,
-      ).transform(utf8.decoder)) {
+      await for (final text in _decodeText(_decompressIfGzip(counted))) {
         final lines = (partialLine + text).split('\n');
         partialLine = lines.removeLast();
         lines.forEach(parser.addLine);
@@ -155,6 +153,37 @@ class DataManager {
     final magic = head.expand((chunk) => chunk).take(2).toList();
     final isGzip = magic.length == 2 && magic[0] == 0x1f && magic[1] == 0x8b;
     yield* isGzip ? host.gunzip(all()) : all();
+  }
+
+  static const _notText = FormatException(
+    'Not a statmon file: it is not text. '
+    'Open a statmon file (.out or .out.gz).',
+  );
+
+  /// Decodes [bytes] as UTF-8. Bytes that aren't UTF-8, as in a PDF or an
+  /// image, throw [_notText] rather than the decoder's own message.
+  static Stream<String> _decodeText(Stream<List<int>> bytes) async* {
+    final decoded = _Collect();
+    final input = utf8.decoder.startChunkedConversion(decoded);
+    void decode(void Function() step) {
+      try {
+        step();
+      } on FormatException {
+        throw _notText;
+      }
+    }
+
+    // Errors from [bytes] itself, such as a bad gzip stream, pass through.
+    await for (final chunk in bytes) {
+      decode(() => input.add(chunk));
+      if (decoded.text.isNotEmpty) {
+        yield decoded.take();
+      }
+    }
+    decode(input.close);
+    if (decoded.text.isNotEmpty) {
+      yield decoded.take();
+    }
   }
 
   /// Load and parse statistics definitions from the embedded vsd.stats.tcl.
@@ -384,6 +413,23 @@ class DataManager {
       }
     }
     return null;
+  }
+}
+
+/// Gathers the strings a chunked UTF-8 decoder emits.
+class _Collect implements Sink<String> {
+  final text = StringBuffer();
+
+  @override
+  void add(String data) => text.write(data);
+
+  @override
+  void close() {}
+
+  String take() {
+    final result = text.toString();
+    text.clear();
+    return result;
   }
 }
 
