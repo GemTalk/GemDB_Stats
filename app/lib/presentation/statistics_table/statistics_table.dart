@@ -183,22 +183,26 @@ class _StatisticsTableState extends State<StatisticsTable> {
     );
   }
 
+  bool _matchesSearch(Statistic statistic) =>
+      searchQuery.isEmpty || statistic.name.toLowerCase().contains(searchQuery.toLowerCase());
+
+  bool _hasData(Statistic statistic) => widget.selectedProcess.statisticData[statistic.name]?.hasData ?? false;
+
+  /// How many statistics the search would show but "Hide statistics with no
+  /// data" leaves out.
+  int get _hiddenCount {
+    if (!hideStatisticsWithNoData) {
+      return 0;
+    }
+    return widget.selectedProcess.type.statistics.where((s) => _matchesSearch(s) && !_hasData(s)).length;
+  }
+
   List<PlutoRow> _buildRows() {
     final statistics = widget.selectedProcess.type.statistics;
     return statistics
         .asMap()
         .entries
-        .where((entry) {
-          final matchesSearch =
-              searchQuery.isEmpty || entry.value.name.toLowerCase().contains(searchQuery.toLowerCase());
-          if (!matchesSearch) {
-            return false;
-          }
-          if (!hideStatisticsWithNoData) {
-            return true;
-          }
-          return widget.selectedProcess.statisticData[entry.value.name]?.hasData ?? false;
-        })
+        .where((entry) => _matchesSearch(entry.value) && (!hideStatisticsWithNoData || _hasData(entry.value)))
         .map((entry) {
           final statisticIndex = entry.key;
           final statistic = entry.value;
@@ -237,8 +241,6 @@ class _StatisticsTableState extends State<StatisticsTable> {
 
   @override
   Widget build(BuildContext context) {
-    final statistics = widget.selectedProcess.type.statistics;
-
     return Column(
       children: [
         Padding(
@@ -249,11 +251,12 @@ class _StatisticsTableState extends State<StatisticsTable> {
             children: [
               multiChartButton(),
               searchBar(),
-              threeDotMenu(statistics),
+              threeDotMenu(),
             ],
           ),
         ),
         Divider(height: 1),
+        if (hideStatisticsWithNoData) hiddenDataBanner(),
         Expanded(
           child: MouseRegion(
             onHover: (event) {
@@ -413,7 +416,7 @@ class _StatisticsTableState extends State<StatisticsTable> {
     );
   }
 
-  Widget threeDotMenu(List<Statistic> statistics) {
+  Widget threeDotMenu() {
     return CustomPulldownButton(
       icon: Icons.more_horiz,
       items: [
@@ -430,23 +433,56 @@ class _StatisticsTableState extends State<StatisticsTable> {
               const Text('Hide statistics with no data'),
             ],
           ),
-          onTap: () {
-            setState(() {
-              hideStatisticsWithNoData = !hideStatisticsWithNoData;
-
-              if (hideStatisticsWithNoData && selectedIndex != null) {
-                final selectedStatistic = statistics[selectedIndex!];
-                final selectedHasData = widget.selectedProcess.statisticData[selectedStatistic.name]?.hasData ?? false;
-                if (!selectedHasData) {
-                  selectedIndex = null;
-                  widget.onStatisticSelected?.call(null);
-                }
-              }
-            });
-            _updateGridRows();
-          },
+          onTap: () => _setHideStatisticsWithNoData(!hideStatisticsWithNoData),
         ),
       ],
+    );
+  }
+
+  void _setHideStatisticsWithNoData(bool hide) {
+    setState(() {
+      hideStatisticsWithNoData = hide;
+
+      if (hide && selectedIndex != null && !_hasData(widget.selectedProcess.type.statistics[selectedIndex!])) {
+        selectedIndex = null;
+        widget.onStatisticSelected?.call(null);
+      }
+    });
+    _updateGridRows();
+  }
+
+  /// Says that "Hide statistics with no data" is on, and how many rows it
+  /// hides, so an empty or short table isn't mistaken for missing data.
+  Widget hiddenDataBanner() {
+    final count = _hiddenCount;
+    final noun = count == 1 ? 'statistic' : 'statistics';
+    return Container(
+      key: const ValueKey('hiddenDataBanner'),
+      color: const Color(0xFFFFF8E1),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      child: Row(
+        spacing: 6,
+        children: [
+          const FaIcon(FontAwesomeIcons.eyeSlash, size: 12, color: Colors.black54),
+          Expanded(
+            child: Text(
+              '$count $noun with no data hidden',
+              style: const TextStyle(fontSize: 12, color: Colors.black87),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          TextButton(
+            onPressed: () => _setHideStatisticsWithNoData(false),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: const Size(0, 22),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: const TextStyle(fontSize: 12),
+            ),
+            child: const Text('Show all'),
+          ),
+        ],
+      ),
     );
   }
 }
